@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>笔记回顾</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/vendor/marked.js" defer></script>
+  <script src="/markdown.js" defer></script>
+  <script src="/taxonomy.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body class="review-mode">
+<header><div class="bar">
+  <strong>笔记回顾</strong>
+  <nav aria-label="页面">
+    <button id="review-tab" aria-current="page">回顾</button>
+    <button id="browse-tab">全部笔记</button>
+  </nav>
+  <div class="bar-end">
+    <div class="sync-group" aria-label="同步得到大脑" role="group">
+      <span id="status" role="status">正在连接…</span>
+      <button id="sync" aria-describedby="status">同步</button>
+    </div>
+    <button id="xiaobu-open" aria-haspopup="dialog">小步对话</button>
+  </div>
+</div></header>
+<main>
+  <h1 id="heading">回顾</h1>
+  <form id="filters">
+    <div class="review-scope">
+      <button id="choose-review-tags" type="button">选择回顾标签</button>
+      <span id="review-scope" class="muted"></span>
+      <button id="review-reset-scope" class="text-button" type="button" hidden>恢复常用范围</button>
+    </div>
+    <label>每批<select id="count" aria-label="每批张数">
+      <option>4 张</option><option>5 张</option><option selected>8 张</option><option>12 张</option>
+      <option>16 张</option><option>20 张</option><option>24 张</option>
+    </select></label>
+    <button id="apply">开始回顾</button>
+  </form>
+  <div id="review-notice" hidden>
+    <span id="message" role="status"></span>
+    <button id="undo-skip" class="text-button" type="button" hidden>撤销跳过</button>
+  </div>
+  <div id="mobile-review-tabs" class="mobile-only" role="group" aria-label="回顾内容">
+    <button type="button" data-review-pane="note" aria-controls="note" aria-pressed="true">笔记</button>
+    <button type="button" data-review-pane="insight" aria-controls="insight-panel" aria-pressed="false">洞察</button>
+    <button type="button" data-review-pane="organize" aria-controls="organize-panel" aria-pressed="false">整理</button>
+  </div>
+  <div class="layout" id="layout">
+    <section class="panel paper" aria-label="当前笔记">
+      <article id="note" aria-label="笔记正文" tabindex="0"><p class="muted">正在同步得到大脑笔记…</p></article>
+      <footer id="note-controls" class="controls" aria-label="翻卡操作" hidden>
+        <button id="previous">‹ 上一张</button>
+        <span id="position" role="status"></span>
+        <button id="next" class="primary">下一张 ›</button>
+        <button id="quick-skip" class="text-button" type="button">跳过</button>
+        <button id="organize-open" aria-controls="organize-panel" aria-expanded="false">查看与整理</button>
+        <a id="review-original" target="_blank" rel="noopener noreferrer" hidden>在得到大脑打开 ↗</a>
+      </footer>
+    </section>
+    <aside class="panel workspace-panel" aria-label="回顾工具">
+      <div class="insight-title-row">
+        <div class="tool-switch" role="group" aria-label="切换回顾工具">
+          <button id="side-insight" aria-pressed="true" aria-controls="insight-panel">洞察</button>
+          <button id="side-organize" aria-pressed="false" aria-controls="organize-panel">整理</button>
+        </div>
+        <button id="insight-history-open" class="text-button">历史洞察</button>
+      </div>
+    <section id="insight-panel" class="insight" aria-labelledby="side-insight">
+      <div class="insight-heading">
+        <label for="perspective-select">视角</label>
+        <select id="perspective-select" disabled><option>正在读取…</option></select>
+      </div>
+      <div class="insight-heading perspective-actions">
+        <button id="perspective-edit" class="text-button" disabled>自定义视角</button>
+        <button id="perspective-default" class="text-button" hidden>设为默认</button>
+        <button id="insight-guide" class="text-button" disabled>查看提示词</button>
+      </div>
+      <div id="insight-body" aria-live="polite"></div>
+      <div class="insight-actions">
+        <button id="generate" class="primary" disabled>生成洞察</button>
+      </div>
+      <article id="insight-inline-report" class="insight-report" aria-label="洞察报告" hidden></article>
+    </section>
+    <section id="organize-panel" class="organize-panel" aria-labelledby="side-organize" hidden>
+      <p id="organize-status" class="muted" role="status"></p>
+      <article id="organize-note"></article>
+      <form id="organize-form" hidden>
+        <label class="stack" for="organize-body">笔记正文（Markdown）
+          <textarea id="organize-body" required rows="12" aria-describedby="organize-body-count"></textarea>
+        </label>
+        <div class="organize-actions">
+          <span id="organize-body-count" class="muted" title="按正文非空白字符计数，包含标点和 Markdown 标记"></span>
+          <button id="organize-cancel" type="button">取消编辑</button>
+          <button id="organize-save" class="primary" type="submit">保存到得到大脑</button>
+        </div>
+      </form>
+      <form id="tag-edit-form" hidden>
+        <h3>编辑标签</h3>
+        <p id="tag-edit-title" class="muted"></p>
+        <div id="tag-edit-list" aria-label="当前标签与待保存修改"></div>
+        <div class="tag-edit-input">
+          <label class="stack" for="tag-edit-input">添加标签
+            <input id="tag-edit-input" list="tag-edit-suggestions" placeholder="输入已有或新标签" autocomplete="off">
+          </label>
+          <datalist id="tag-edit-suggestions"></datalist>
+          <button id="tag-edit-add" type="button">添加</button>
+        </div>
+        <div class="organize-actions">
+          <button id="tag-edit-cancel" type="button">取消编辑</button>
+          <button id="tag-edit-save" class="primary" type="submit">保存标签</button>
+        </div>
+      </form>
+      <div class="organize-actions" id="organize-actions">
+        <button id="organize-edit" disabled>编辑正文</button>
+        <button id="organize-tags" disabled>编辑标签</button>
+        <button id="organize-skip">跳过本张</button>
+        <button id="organize-trash" class="danger-button" disabled>移入回收站</button>
+      </div>
+    </section>
+    </aside>
+  </div>
+  <div id="browse" hidden>
+    <aside id="browse-directory" class="directory" aria-label="标签目录">
+      <div class="directory-title"><h2>标签目录</h2><button id="manage-tags">整理分类</button><button id="mobile-directory-close" type="button" class="mobile-only">返回列表</button></div>
+      <p id="directory-stats" class="muted"></p>
+      <label class="stack">查找标签<input id="tree-query" type="search" placeholder="输入标签或分类名"></label>
+      <nav id="tag-tree" aria-label="三级标签目录"></nav>
+    </aside>
+    <section class="browse-content">
+      <div class="browse-head">
+        <div class="browse-context"><h2 id="browse-scope" hidden></h2>
+          <button id="browse-review" class="text-button" hidden>按此分类回顾</button>
+        </div>
+        <form id="search-form"><label>搜索笔记<input id="query" type="search" placeholder="标题或正文关键词"></label><button>搜索</button><button type="button" id="mobile-directory-open" class="mobile-only" aria-expanded="false" aria-controls="browse-directory">标签</button></form>
+      </div>
+      <p id="browse-count" class="muted" role="status"></p>
+      <div id="browse-results" role="region" aria-label="笔记列表" tabindex="0">
+        <div id="browse-list"></div>
+        <button id="more" hidden>加载更多</button>
+      </div>
+    </section>
+  </div>
+</main>
+<dialog id="xiaobu-dialog" aria-labelledby="xiaobu-title">
+  <div class="xiaobu-toolbar">
+    <h2 id="xiaobu-title">小步对话</h2>
+    <button id="xiaobu-general" type="button" class="text-button" hidden>通用对话</button>
+    <a id="xiaobu-external" href="https://www.biji.com/" target="_blank" rel="noopener noreferrer" class="text-button">在官方网页登录 ↗</a>
+    <form method="dialog"><button autofocus>关闭</button></form>
+  </div>
+  <div class="xiaobu-hint muted">
+    <div id="xiaobu-note" hidden></div>
+    <p id="xiaobu-message"></p>
+  </div>
+  <iframe id="xiaobu-frame" title="得到大脑官方网页版" referrerpolicy="no-referrer"
+    sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"></iframe>
+</dialog>
+<dialog id="preview" aria-label="笔记预览">
+  <div class="dialog-controls preview-toolbar">
+    <div id="preview-actions"></div>
+    <button id="close">关闭</button>
+  </div>
+  <article id="preview-note"></article>
+</dialog>
+<dialog id="tag-picker" aria-labelledby="picker-title">
+  <div class="picker-content">
+    <h2 id="picker-title"></h2>
+    <p id="picker-help" class="muted"></p>
+    <div id="picker-modes" class="picker-toolbar">
+      <button id="picker-include" type="button">包含标签</button>
+      <button id="picker-exclude" type="button">排除标签</button>
+      <label><input id="picker-untagged" type="checkbox">只看无标签笔记</label>
+    </div>
+    <div id="picker-time" class="picker-time" hidden>
+      <label>时间范围
+        <select id="picker-time-range">
+          <option value="all">全部时间</option>
+          <option value="1">近 1 个月</option>
+          <option value="3">近 3 个月</option>
+          <option value="6">近 6 个月</option>
+          <option value="12">近 1 年</option>
+          <option value="custom">自定义日期</option>
+        </select>
+      </label>
+      <div id="picker-dates" class="picker-dates" hidden>
+        <label>开始日期 <input type="date" id="picker-start-date"></label>
+        <label>结束日期 <input type="date" id="picker-end-date"></label>
+      </div>
+    </div>
+    <label class="stack"><span id="picker-query-label">查找原始标签</span><input id="picker-query" type="search" placeholder="输入标签名称"></label>
+    <div id="picker-selection" class="picker-selection"></div>
+    <div id="picker-list" class="picker-list" aria-label="标签选择"></div>
+    <button id="picker-more" hidden>显示更多标签</button>
+    <form id="taxonomy-target" class="picker-target" hidden>
+      <label class="stack">一级标签<input id="target-level1" list="level1-options" placeholder="选择或新建一级标签" maxlength="60" required></label>
+      <datalist id="level1-options"></datalist>
+      <label class="stack">二级标签<input id="target-level2" list="level2-options" placeholder="选择或新建二级标签" maxlength="60" required></label>
+      <datalist id="level2-options"></datalist>
+    </form>
+  </div>
+  <footer class="consent-actions">
+    <span id="picker-match" role="status" hidden></span>
+    <button id="picker-clear" type="button" class="text-button" hidden>清除条件</button>
+    <button id="picker-cancel" type="button">取消</button>
+    <button id="picker-apply" class="primary" type="button">应用</button>
+  </footer>
+</dialog>
+<dialog id="insight-dialog" aria-labelledby="insight-dialog-title">
+  <div class="dialog-controls insight-dialog-controls">
+    <button id="insight-history-back" class="text-button" hidden>返回历史洞察</button>
+    <form method="dialog"><button>关闭</button></form>
+  </div>
+  <h2 id="insight-dialog-title"></h2>
+  <p id="insight-dialog-message" class="muted" role="status"></p>
+  <pre id="insight-guide-text" hidden></pre>
+  <article id="insight-report" class="insight-report" hidden></article>
+  <section id="insight-history" aria-label="已保存的洞察" hidden>
+    <ul id="insight-history-list"></ul>
+    <button id="insight-history-more" hidden>加载更早的洞察</button>
+  </section>
+</dialog>
+<dialog id="perspective-editor" aria-labelledby="perspective-editor-title">
+  <h2 id="perspective-editor-title">自定义视角</h2>
+  <form id="perspective-form">
+    <label for="perspective-name" class="stack">视角名称
+      <input id="perspective-name" maxlength="40" required placeholder="例如：我在回避哪个决定？">
+    </label>
+    <label for="perspective-instruction" class="stack">我希望 AI 关注什么
+      <textarea id="perspective-instruction" maxlength="1500" rows="5" required placeholder="例如：找出我屡次提到却一直没有行动的决定，结合原文指出下一步该验证什么。"></textarea>
+    </label>
+    <p class="muted">只需写你想让 AI 关注的角度。引用原文和报告格式会自动加上。</p>
+    <label><input id="perspective-save-default" type="checkbox">设为默认视角</label>
+    <div class="consent-actions">
+      <button id="perspective-cancel" type="button">取消</button>
+      <button id="perspective-copy" type="submit" hidden>另存为新视角</button>
+      <button class="primary" type="submit">保存视角</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="tag-confirm" aria-labelledby="tag-confirm-title">
+  <h2 id="tag-confirm-title">确认移除标签？</h2>
+  <p id="tag-confirm-note"></p>
+  <p id="tag-confirm-changes"></p>
+  <p>本次修改只影响这条笔记，其他笔记仍可使用这些标签。</p>
+  <form method="dialog" class="consent-actions">
+    <button value="cancel" autofocus>取消</button>
+    <button value="save" class="primary">确认并保存标签</button>
+  </form>
+</dialog>
+<dialog id="trash-confirm" aria-labelledby="trash-confirm-title">
+  <h2 id="trash-confirm-title">移入得到大脑回收站？</h2>
+  <p id="trash-note-title"></p>
+  <p>这条原笔记会移入得到大脑的回收站，并从本次回顾移走。可以在得到大脑的回收站恢复。</p>
+  <form method="dialog" class="consent-actions">
+    <button value="cancel" autofocus>取消</button>
+    <button value="trash" class="danger-button">确认移入回收站</button>
+  </form>
+</dialog>
+<dialog id="model-consent" aria-labelledby="model-consent-title">
+  <h2 id="model-consent-title">生成这条洞察？</h2>
+  <p id="model-perspective" class="muted"></p>
+  <p>会将当前笔记和最多 11 篇相关笔记的标题、日期、正文片段及已有的来源标记发送给已登录的 OpenAI Codex 服务进行分析。</p>
+  <form method="dialog" class="consent-actions"><button value="cancel" autofocus>取消</button><button value="send" class="primary">确认发送并生成</button></form>
+</dialog>
+</body>
+</html>

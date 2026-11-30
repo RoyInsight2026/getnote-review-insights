@@ -1,0 +1,14 @@
+.data/
+__pycache__/
+.env
+.env.*
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.log
+settings.json
+.DS_Store
