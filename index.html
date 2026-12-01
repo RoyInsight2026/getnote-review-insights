@@ -56,7 +56,6 @@
         <span id="position" role="status"></span>
         <button id="next" class="primary">下一张 ›</button>
         <button id="quick-skip" class="text-button" type="button">跳过</button>
-        <button id="organize-open" aria-controls="organize-panel" aria-expanded="false">查看与整理</button>
         <a id="review-original" target="_blank" rel="noopener noreferrer" hidden>在得到大脑打开 ↗</a>
       </footer>
     </section>
@@ -69,14 +68,16 @@
         <button id="insight-history-open" class="text-button">历史洞察</button>
       </div>
     <section id="insight-panel" class="insight" aria-labelledby="side-insight">
-      <div class="insight-heading">
-        <label for="perspective-select">视角</label>
-        <select id="perspective-select" disabled><option>正在读取…</option></select>
-      </div>
-      <div class="insight-heading perspective-actions">
-        <button id="perspective-edit" class="text-button" disabled>自定义视角</button>
-        <button id="perspective-default" class="text-button" hidden>设为默认</button>
-        <button id="insight-guide" class="text-button" disabled>查看提示词</button>
+      <div class="insight-settings">
+        <div class="insight-heading">
+          <label for="perspective-select">视角</label>
+          <select id="perspective-select" disabled><option>正在读取…</option></select>
+        </div>
+        <div class="insight-heading perspective-actions">
+          <button id="perspective-edit" class="text-button" disabled>自定义视角</button>
+          <button id="perspective-default" class="text-button" hidden>设为默认</button>
+          <button id="insight-guide" class="text-button" disabled>查看提示词</button>
+        </div>
       </div>
       <div id="insight-body" aria-live="polite"></div>
       <div class="insight-actions">
@@ -86,6 +87,15 @@
     </section>
     <section id="organize-panel" class="organize-panel" aria-labelledby="side-organize" hidden>
       <p id="organize-status" class="muted" role="status"></p>
+      <div id="organize-context" hidden>
+        <time id="organize-date"></time>
+        <h2 id="organize-title"></h2>
+        <div class="organize-tag-heading">
+          <h3>标签</h3>
+          <button id="organize-tags" class="text-button" type="button" aria-controls="tag-edit-form" aria-expanded="false" disabled>修改标签</button>
+        </div>
+        <div id="tag-edit-list" aria-label="当前笔记标签"></div>
+      </div>
       <article id="organize-note"></article>
       <form id="organize-form" hidden>
         <label class="stack" for="organize-body">笔记正文（Markdown）
@@ -97,25 +107,19 @@
           <button id="organize-save" class="primary" type="submit">保存到得到大脑</button>
         </div>
       </form>
-      <form id="tag-edit-form" hidden>
-        <h3>编辑标签</h3>
-        <p id="tag-edit-title" class="muted"></p>
-        <div id="tag-edit-list" aria-label="当前标签与待保存修改"></div>
-        <div class="tag-edit-input">
-          <label class="stack" for="tag-edit-input">添加标签
-            <input id="tag-edit-input" list="tag-edit-suggestions" placeholder="输入已有或新标签" autocomplete="off">
-          </label>
-          <datalist id="tag-edit-suggestions"></datalist>
-          <button id="tag-edit-add" type="button">添加</button>
-        </div>
+      <form id="tag-edit-form" aria-label="修改标签" hidden>
+        <label class="stack tag-edit-input" for="tag-edit-input">查找标签
+          <input id="tag-edit-input" type="search" placeholder="输入标签或分类名" autocomplete="off">
+        </label>
+        <div id="tag-edit-tree" role="group" aria-label="三级标签目录"></div>
         <div class="organize-actions">
+          <button id="tag-edit-add" type="button" hidden>新建标签</button>
           <button id="tag-edit-cancel" type="button">取消编辑</button>
           <button id="tag-edit-save" class="primary" type="submit">保存标签</button>
         </div>
       </form>
       <div class="organize-actions" id="organize-actions">
         <button id="organize-edit" disabled>编辑正文</button>
-        <button id="organize-tags" disabled>编辑标签</button>
         <button id="organize-skip">跳过本张</button>
         <button id="organize-trash" class="danger-button" disabled>移入回收站</button>
       </div>

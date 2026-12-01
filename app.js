@@ -35,6 +35,8 @@ const expandedGroups = new Set(initialGroups);
 const reviewExpanded = new Set(initialGroups);
 const browseVisibleLeaves = new Set();
 const reviewVisibleLeaves = new Set();
+const organizeExpanded = new Set();
+const organizeVisibleLeaves = new Set();
 let directoryToken = 0;
 let overrides = store.read("tag-directory-overrides", {});
 let pickerPurpose = "review";
@@ -50,6 +52,7 @@ let noteRequest = 0;
 let previewRequest = 0;
 let viewRequest = 0;
 const organize = byId("organize-panel");
+const desktopReview = matchMedia("(min-width: 801px)");
 let currentDetail;
 let currentDetailError = "";
 let editingNote = false;
@@ -230,15 +233,26 @@ function noteMeta(note) {
   return meta;
 }
 
-function displayNote(container, note) {
+function removeRepeatedHeading(container, title) {
+  const heading = container.firstElementChild;
+  const titleText = text => text.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (heading?.matches("h1, h2, h3, h4, h5, h6") && titleText(heading.textContent) === titleText(title)) {
+    heading.remove();
+  }
+}
+
+function browseSummary(note) {
+  const preview = create("div");
+  renderNoteMarkdown(preview, note.preview);
+  removeRepeatedHeading(preview, note.title);
+  return Array.from(preview.childNodes, node => node.textContent).join(" ").replace(/\s+/g, " ").trim();
+}
+
+function noteBody(note) {
   const body = create("div", "", "note-body markdown");
   body.tabIndex = 0;
   renderNoteMarkdown(body, note.body || "这条笔记暂无可显示的正文。");
-  const heading = body.firstElementChild;
-  const titleText = text => text.normalize("NFKC").replace(/\s+/g, " ").trim();
-  if (heading?.matches("h1, h2, h3, h4, h5, h6") && titleText(heading.textContent) === titleText(note.title)) {
-    heading.remove();
-  }
+  removeRepeatedHeading(body, note.title);
   for (const [label, text] of [["录音转写", note.transcript], ["链接原文", note.source_text]]) {
     if (!text || text === note.body) continue;
     const section = create("details", "", "note-extra");
@@ -263,8 +277,12 @@ function displayNote(container, note) {
     }
     body.append(create("h3", "附件"), list);
   }
-  container.replaceChildren(noteMeta(note), create("h2", note.title), body);
-  if (note.list_fallback) container.append(create("p", "详情暂时无法读取，当前显示同步时保存的内容。", "muted"));
+  if (note.list_fallback) body.append(create("p", "详情暂时无法读取，当前显示同步时保存的内容。", "muted"));
+  return body;
+}
+
+function displayNote(container, note) {
+  container.replaceChildren(noteMeta(note), create("h2", note.title), noteBody(note));
 }
 
 function renderPreviewActions(note) {
@@ -539,6 +557,8 @@ function renderInsight() {
   const button = byId("generate");
   const report = byId("insight-inline-report");
   report.hidden = !result?.conclusion;
+  byId("insight-panel").classList.toggle("has-report", !report.hidden);
+  placeInsightReport();
   button.disabled = Boolean(generationKey) || !batch[index] || !activePerspective;
   button.textContent = result ? "重新生成" : "生成洞察";
   button.classList.toggle("primary", !result?.conclusion);
@@ -559,6 +579,18 @@ function renderInsight() {
   }
 }
 
+function placeInsightReport() {
+  const report = byId("insight-inline-report");
+  const status = byId("insight-body");
+  const actions = byId("generate").parentElement;
+  if (desktopReview.matches && !report.hidden) {
+    const afterReport = insights.get(insightKey())?.historySaveFailed ? actions : status;
+    if (report.nextElementSibling !== afterReport) afterReport.before(report);
+  } else if (actions.nextElementSibling !== report) {
+    actions.after(report);
+  }
+}
+
 function renderOrganizer(note, message = "") {
   if (organize.hidden) return;
   const card = batch[index];
@@ -568,24 +600,29 @@ function renderOrganizer(note, message = "") {
   byId("organize-tags").disabled = !note?.tag_revision;
   byId("organize-skip").disabled = !card;
   byId("organize-trash").disabled = !note;
+  byId("organize-context").hidden = !note || editingNote;
   if (!note) {
     body.replaceChildren();
     if (!card) body.append(create("p", "本批没有待整理的笔记。"));
     return;
   }
-  displayNote(body, note);
   if (note.type !== "plain_text") {
     byId("organize-status").textContent = message || "可以查看和整理标签。正文编辑适用于纯文本笔记。";
   }
+  byId("organize-date").textContent = note.created.slice(0, 10);
+  byId("organize-title").textContent = note.title;
+  renderOrganizerTags(note);
+  body.replaceChildren(noteBody(note));
+  body.scrollTop = 0;
 }
 
 function setOrganizer(open) {
   organize.hidden = !open;
   byId("insight-panel").hidden = open;
-  byId("organize-open").setAttribute("aria-expanded", String(open));
   byId("side-organize").setAttribute("aria-pressed", String(open));
   byId("side-insight").setAttribute("aria-pressed", String(!open));
   if (open) renderOrganizer(currentDetail, currentDetailError);
+  else if (editingTags) setTagEditor(false);
 }
 
 function setMobileReviewPane(pane) {
@@ -604,6 +641,7 @@ function setMobileDirectory(open) {
 function changeEditMode(active) {
   editingNote = active;
   byId("organize-form").hidden = !active;
+  byId("organize-context").hidden = active;
   byId("organize-note").hidden = byId("organize-actions").hidden = active;
 }
 
@@ -612,22 +650,39 @@ function updateBodyCount() {
   byId("organize-body-count").textContent = "正文 " + count.toLocaleString("zh-CN") + " 字";
 }
 
+function tagDraftHasChanges() {
+  return Boolean(tagDraft?.add.size || tagDraft?.remove.size);
+}
+
+function hasPendingNoteWork() {
+  return editingNote || changingNote || (editingTags && tagDraftHasChanges());
+}
+
 function canLeaveNote() {
-  if (!editingNote && !editingTags && !changingNote) return true;
+  if (!hasPendingNoteWork()) return true;
   byId("organize-status").textContent = changingNote ? "正在处理这条笔记…" : "请先保存或取消编辑。";
   return false;
 }
 
 function setTagEditor(active) {
   editingTags = active;
+  organize.classList.toggle("tag-editing", active);
   byId("tag-edit-form").hidden = !active;
-  byId("organize-note").hidden = byId("organize-actions").hidden = active;
+  byId("organize-note").hidden = active;
+  const button = byId("organize-tags");
+  button.setAttribute("aria-expanded", String(active));
+  button.hidden = active;
 }
 
-function renderTagDraft(focusId) {
+function renderOrganizerTags(note, focusId) {
   const list = byId("tag-edit-list");
   list.replaceChildren();
-  for (const tag of currentDetail.tag_details) {
+  if (!editingTags) {
+    for (const name of note.tags) list.append(create("span", name, "chip"));
+    if (!note.tags.length) list.append(create("span", "暂无标签", "muted"));
+    return;
+  }
+  for (const tag of note.tag_details) {
     const removed = tagDraft.remove.has(tag.id);
     const chip = create("span", "", removed ? "editable-tag removed-tag" : "editable-tag");
     chip.append(create("span", tag.name));
@@ -640,7 +695,8 @@ function renderTagDraft(focusId) {
       toggle.addEventListener("click", () => {
         if (removed) tagDraft.remove.delete(tag.id);
         else tagDraft.remove.add(tag.id);
-        renderTagDraft(tag.id);
+        updateOrganizerTreeSelection(tag.name, removed);
+        renderOrganizerTags(note, tag.id);
       });
       chip.append(toggle);
     }
@@ -654,37 +710,28 @@ function renderTagDraft(focusId) {
     cancel.setAttribute("aria-label", "撤回新增 " + name);
     cancel.addEventListener("click", () => {
       tagDraft.add.delete(name);
-      renderTagDraft();
+      updateOrganizerTreeSelection(name, false);
+      renderOrganizerTags(note);
       byId("tag-edit-input").focus();
     });
     chip.append(cancel);
     list.append(chip);
   }
-  if (!list.childElementCount) list.append(create("p", "这条笔记还没有标签。", "muted"));
+  if (!list.childElementCount) list.append(create("span", "暂无标签", "muted"));
   updateTagSaveButton();
   if (focusId) [...list.querySelectorAll("button")].find(button => button.dataset.tagId === focusId)?.focus();
 }
 
 function updateTagSaveButton() {
-  const hasChanges = tagDraft.add.size || tagDraft.remove.size || byId("tag-edit-input").value.trim();
-  byId("tag-edit-save").disabled = changingNote || !hasChanges;
-}
-
-function stageTagName() {
-  const input = byId("tag-edit-input");
-  const name = input.value.trim();
-  input.value = "";
-  if (!name) return;
-  const existing = currentDetail.tag_details.find(tag => tag.name === name);
-  if (existing) tagDraft.remove.delete(existing.id);
-  else tagDraft.add.add(name);
-  renderTagDraft();
+  byId("tag-edit-save").disabled = changingNote || !tagDraftHasChanges();
 }
 
 async function saveTagDraft(payload) {
   changingNote = true;
+  let saved = false;
   const form = byId("tag-edit-form");
-  for (const control of form.elements) control.disabled = true;
+  const list = byId("tag-edit-list");
+  form.inert = list.inert = true;
   byId("organize-status").textContent = "正在保存标签…";
   try {
     const { note, warning } = await api("note/tags", payload);
@@ -695,19 +742,24 @@ async function saveTagDraft(payload) {
       tagDraft.add = new Set(payload.add.filter(name => !note.tags.includes(name)));
       tagDraft.remove = new Set(payload.remove.filter(id => note.tag_details.some(tag => tag.id === id)));
       byId("organize-status").textContent = warning;
-      renderTagDraft();
+      renderOrganizerTags(note);
+      renderOrganizerTagTree();
     } else {
       setTagEditor(false);
       renderOrganizer(note, "标签已保存到得到大脑。");
-      byId("organize-tags").focus();
+      saved = true;
     }
     readStatus(true);
   } catch (error) {
     byId("organize-status").textContent = error.message;
   } finally {
     changingNote = false;
-    for (const control of form.elements) control.disabled = false;
-    if (editingTags) updateTagSaveButton();
+    form.inert = list.inert = false;
+    if (editingTags) {
+      updateTagSaveButton();
+      byId(tagDraftHasChanges() ? "tag-edit-save" : "tag-edit-cancel").focus();
+    }
+    if (saved) byId("organize-tags").focus();
   }
 }
 
@@ -741,6 +793,7 @@ async function renderCard() {
   hasReviewBatch = true;
   byId("insight-panel").scrollTop = 0;
   rememberReview();
+  if (editingTags) setTagEditor(false);
   currentDetail = null;
   currentDetailError = "";
   panel.scrollTop = 0;
@@ -794,7 +847,8 @@ function selectDirectory(key, names, filters = {}) {
   loadView();
 }
 
-function renderTagTree(tree, search, { expanded, visibleLeaves, row, roots = [] }) {
+function renderTagTree(tree, search, options) {
+  const { expanded, visibleLeaves, row, roots = [], limitSearchLeaves = false } = options;
   const scroll = tree.scrollTop;
   const query = search.trim().toLocaleLowerCase();
   const contains = value => value.toLocaleLowerCase().includes(query);
@@ -804,13 +858,14 @@ function renderTagTree(tree, search, { expanded, visibleLeaves, row, roots = [] 
     const heading = create("div", "", "tree-heading");
     heading.dataset.key = node.key;
     const toggle = create("button", open ? "▾" : "▸", "tree-toggle");
+    toggle.type = "button";
     toggle.setAttribute("aria-expanded", String(open));
     toggle.setAttribute("aria-label", "展开或收起 " + node.name);
     toggle.disabled = Boolean(query);
     toggle.addEventListener("click", () => {
       if (open) expanded.delete(node.key);
       else expanded.add(node.key);
-      renderTagTree(tree, search, { expanded, visibleLeaves, row, roots });
+      renderTagTree(tree, search, options);
       const heading = [...tree.querySelectorAll(".tree-heading")].find(element => element.dataset.key === node.key);
       heading?.firstElementChild.focus({ preventScroll: true });
     });
@@ -836,17 +891,18 @@ function renderTagTree(tree, search, { expanded, visibleLeaves, row, roots = [] 
         const names = [root.name, branch.name];
         branchRows.append(block(branch, row(branch.name, branch.count, names), () => {
           const leafRows = create("div", "", "tree-children");
-          const truncated = !query && !visibleLeaves.has(branch.key) && leaves.length > 12;
+          const truncated = (!query || limitSearchLeaves) && !visibleLeaves.has(branch.key) && leaves.length > 12;
           for (const { tag, count } of truncated ? leaves.slice(0, 12) : leaves) {
             leafRows.append(row(tag, count, [...names, tag]));
           }
           if (truncated) {
             const more = create("button", "显示其余 " + (leaves.length - 12) + " 个标签", "tree-more");
+            more.type = "button";
             more.addEventListener("click", () => {
               const hiddenTag = leaves[12].tag;
               const previousTop = more.getBoundingClientRect().top;
               visibleLeaves.add(branch.key);
-              renderTagTree(tree, search, { expanded, visibleLeaves, row, roots });
+              renderTagTree(tree, search, options);
               const next = [...tree.querySelectorAll(".level-3")].find(element => element.dataset.tag === hiddenTag);
               const focus = next?.matches("button") ? next : next?.querySelector("input");
               if (next) tree.scrollTop += next.getBoundingClientRect().top - previousTop;
@@ -865,10 +921,54 @@ function renderTagTree(tree, search, { expanded, visibleLeaves, row, roots = [] 
 }
 
 function tagRow(label, count, level, selectable) {
-  const element = create(selectable ? "label" : "button", "", "directory-row level-" + level);
+  const tag = selectable === null ? "span" : selectable ? "label" : "button";
+  const element = create(tag, "", "directory-row level-" + level);
   element.append(create("span", label), create("span", count == null ? "…" : count.toLocaleString(), "tree-count"));
   if (level === 3) element.dataset.tag = label;
   return element;
+}
+
+function updateOrganizerTreeSelection(name, checked) {
+  const row = byId("tag-edit-tree").querySelector('[data-tag="' + CSS.escape(name) + '"]');
+  const checkbox = row?.querySelector("input");
+  if (checkbox) checkbox.checked = checked;
+}
+
+function renderOrganizerTagTree() {
+  const query = byId("tag-edit-input").value.trim();
+  const currentTags = new Map(currentDetail.tag_details.map(tag => [tag.name, tag]));
+  const createTag = byId("tag-edit-add");
+  createTag.hidden = !query || !currentStatus || currentTags.has(query)
+    || tagDraft.add.has(query) || currentStatus.tags.some(([name]) => name === query);
+  const tree = byId("tag-edit-tree");
+  renderTagTree(tree, query, {
+    expanded: organizeExpanded, visibleLeaves: organizeVisibleLeaves, limitSearchLeaves: true,
+    row: (name, count, names) => {
+      const leaf = names.length === 3;
+      const row = tagRow(name, count, names.length, leaf ? true : null);
+      if (!leaf) {
+        row.addEventListener("click", () => row.previousElementSibling.click());
+        return row;
+      }
+      const tag = currentTags.get(name);
+      const checkbox = create("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = tag ? !tagDraft.remove.has(tag.id) : tagDraft.add.has(name);
+      checkbox.disabled = Boolean(tag && (tag.type === "system" || !tag.id));
+      checkbox.setAttribute("aria-label", names.join(" / "));
+      checkbox.addEventListener("change", () => {
+        if (tag) {
+          if (checkbox.checked) tagDraft.remove.delete(tag.id);
+          else tagDraft.remove.add(tag.id);
+        } else if (checkbox.checked) tagDraft.add.add(name);
+        else tagDraft.add.delete(name);
+        renderOrganizerTags(currentDetail);
+      });
+      row.prepend(checkbox);
+      return row;
+    },
+  });
+  if (!tree.childElementCount) tree.append(create("p", "暂无可选标签。", "muted"));
 }
 
 function renderDirectory() {
@@ -925,6 +1025,7 @@ async function refreshDirectory() {
   directory = buildDirectory(currentStatus?.tags || [], overrides);
   const groups = directoryGroups(directory);
   renderDirectory();
+  if (editingTags && !changingNote) renderOrganizerTagTree();
   if (picker.open) renderPicker();
   if (!groups.length) return;
   try {
@@ -932,6 +1033,12 @@ async function refreshDirectory() {
     if (token !== directoryToken) return;
     groups.forEach(({ node }, index) => { node.count = counts[index]; });
     renderDirectory();
+    if (editingTags) {
+      const countsByKey = new Map(groups.map(({ node }) => [node.key, node.count]));
+      for (const heading of byId("tag-edit-tree").querySelectorAll(".tree-heading")) {
+        heading.querySelector(".tree-count").textContent = countsByKey.get(heading.dataset.key)?.toLocaleString() ?? "…";
+      }
+    }
     if (picker.open && pickerPurpose === "review") renderReviewTree();
   } catch (error) {
     if (token === directoryToken && mode === "browse") showMessage(error.message);
@@ -1108,7 +1215,7 @@ async function loadView(append = false) {
       settings = { ...settings, count };
       store.write("review-settings", settings);
       const result = await api("review", { filters: scope, count, recent: recentlySeen });
-      if (token !== viewRequest || editingNote || editingTags || changingNote) return;
+      if (token !== viewRequest || hasPendingNoteWork()) return;
       savedReview = null;
       clearSkipUndo();
       appliedFilters = scope;
@@ -1136,7 +1243,14 @@ async function loadView(append = false) {
         const card = create("article", "", "browse-card");
         const title = create("button", note.title, "browse-note");
         title.addEventListener("click", () => showPreview(note.id));
-        card.append(noteMeta(note), title, create("p", note.preview));
+        const meta = noteMeta(note);
+        if (note.tags.length > 2) {
+          const moreTags = create("span", "+" + (note.tags.length - 2), "browse-tag-count muted");
+          moreTags.setAttribute("aria-label", "另有 " + (note.tags.length - 2) + " 个标签");
+          meta.append(moreTags);
+        }
+        card.append(meta, title, create("p", note.preview, "browse-raw-preview"),
+          create("p", browseSummary(note), "browse-summary"));
         listing.append(card);
       }
       browseOffset = offset + result.items.length;
@@ -1343,11 +1457,6 @@ byId("next").addEventListener("click", () => {
     showMessage("本批回顾已完成。");
   }
 });
-byId("organize-open").addEventListener("click", () => {
-  if (!canLeaveNote()) return;
-  setOrganizer(true);
-  byId("side-organize").focus();
-});
 byId("side-insight").addEventListener("click", () => { if (canLeaveNote()) setOrganizer(false); });
 byId("side-organize").addEventListener("click", () => { if (organize.hidden) setOrganizer(true); });
 byId("organize-skip").addEventListener("click", skipCurrentCard);
@@ -1363,8 +1472,9 @@ byId("undo-skip").addEventListener("click", () => {
   showMessage("已撤销跳过。");
 });
 byId("organize-edit").addEventListener("click", () => {
-  if (currentDetail?.type !== "plain_text" || !currentDetail.revision || changingNote) return;
+  if (currentDetail?.type !== "plain_text" || !currentDetail.revision || !canLeaveNote()) return;
   ++viewRequest;
+  if (editingTags) setTagEditor(false);
   byId("organize-body").value = currentDetail.body;
   updateBodyCount();
   byId("organize-status").textContent = "";
@@ -1375,30 +1485,31 @@ byId("organize-body").addEventListener("input", updateBodyCount);
 byId("organize-tags").addEventListener("click", () => {
   if (!currentDetail?.tag_revision || !canLeaveNote()) return;
   ++viewRequest;
-  tagDraft = { add: new Set(), remove: new Set() };
-  byId("tag-edit-title").textContent = currentDetail.title;
-  byId("tag-edit-input").value = "";
-  const suggestions = byId("tag-edit-suggestions");
-  suggestions.replaceChildren(...(currentStatus?.tags || []).map(([name]) => {
-    const option = create("option");
-    option.value = name;
-    return option;
-  }));
   byId("organize-status").textContent = "";
+  tagDraft = { add: new Set(), remove: new Set() };
+  byId("tag-edit-input").value = "";
   setTagEditor(true);
-  renderTagDraft();
+  renderOrganizerTags(currentDetail);
+  renderOrganizerTagTree();
+  byId("tag-edit-tree").scrollTop = 0;
   byId("tag-edit-input").focus();
 });
-byId("tag-edit-input").addEventListener("input", updateTagSaveButton);
+byId("tag-edit-input").addEventListener("input", () => {
+  organizeVisibleLeaves.clear();
+  renderOrganizerTagTree();
+  byId("tag-edit-tree").scrollTop = 0;
+});
 byId("tag-edit-input").addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.isComposing) {
-    event.preventDefault();
-    stageTagName();
-  }
+  if (event.key === "Enter" && !event.isComposing) event.preventDefault();
 });
 byId("tag-edit-add").addEventListener("click", () => {
-  stageTagName();
-  byId("tag-edit-input").focus();
+  const input = byId("tag-edit-input");
+  if (changingNote || byId("tag-edit-add").hidden) return;
+  tagDraft.add.add(input.value.trim());
+  input.value = "";
+  renderOrganizerTags(currentDetail);
+  renderOrganizerTagTree();
+  input.focus();
 });
 byId("tag-edit-cancel").addEventListener("click", () => {
   if (changingNote) return;
@@ -1409,7 +1520,6 @@ byId("tag-edit-cancel").addEventListener("click", () => {
 byId("tag-edit-form").addEventListener("submit", event => {
   event.preventDefault();
   if (!editingTags || changingNote) return;
-  stageTagName();
   const add = [...tagDraft.add];
   const remove = [...tagDraft.remove];
   if (!add.length && !remove.length) return;
@@ -1514,6 +1624,9 @@ byId("insight-guide").addEventListener("click", openInsightGuide);
 byId("insight-history-open").addEventListener("click", () => openInsightHistory());
 byId("insight-history-back").addEventListener("click", () => openInsightHistory(true));
 byId("insight-history-more").addEventListener("click", () => loadInsightHistory(true));
+desktopReview.addEventListener("change", () => {
+  placeInsightReport();
+});
 perspectiveSelect.addEventListener("change", () => {
   activePerspective = [...systemPerspectives, ...perspectiveSettings.custom].find(view => view.id === perspectiveSelect.value);
   renderPerspectiveSelect();
