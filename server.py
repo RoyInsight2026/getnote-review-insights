@@ -262,6 +262,16 @@ def created_in_range(value, start, end):
     return (start is None or day >= start) and (end is None or day <= end)
 
 
+def browse_order_key(note, direction):
+    try:
+        created = datetime.fromisoformat(note["created"].replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=BEIJING)
+        return False, direction * created.timestamp(), note["id"]
+    except (AttributeError, ValueError, OverflowError, OSError):
+        return True, 0, note["id"]
+
+
 def matching(items, filters):
     included = set(filters.get("include", []))
     excluded = set(filters.get("exclude", []))
@@ -547,7 +557,11 @@ class Handler(BaseHTTPRequestHandler):
                     pool.sort(key=lambda note: recent.get(note["id"], 0))
                     pool = pool[:min(24, max(1, int(payload.get("count", 8))))]
                 else:
-                    pool.sort(key=lambda note: note["created"], reverse=True)
+                    order = payload.get("order", "newest")
+                    if order not in ("newest", "oldest"):
+                        raise ValueError("不支持的创建时间排序。")
+                    direction = -1 if order == "newest" else 1
+                    pool.sort(key=lambda note: browse_order_key(note, direction))
                     offset = max(0, int(payload.get("offset", 0)))
                     pool = pool[offset:offset + 30]
                 return self.send_data({"total": total, "items": [note_card(note) for note in pool]})

@@ -22,12 +22,11 @@
       <span id="status" role="status">正在连接…</span>
       <button id="sync" aria-describedby="status">同步</button>
     </div>
-    <button id="xiaobu-open" aria-haspopup="dialog">小步对话</button>
   </div>
 </div></header>
 <main>
   <h1 id="heading">回顾</h1>
-  <form id="filters">
+  <form id="filters" aria-label="回顾设置">
     <div class="review-scope">
       <button id="choose-review-tags" type="button">选择回顾标签</button>
       <span id="review-scope" class="muted"></span>
@@ -37,7 +36,7 @@
       <option>4 张</option><option>5 张</option><option selected>8 张</option><option>12 张</option>
       <option>16 张</option><option>20 张</option><option>24 张</option>
     </select></label>
-    <button id="apply">开始回顾</button>
+    <button id="apply" type="submit" form="filters" hidden>换一批</button>
   </form>
   <div id="review-notice" hidden>
     <span id="message" role="status"></span>
@@ -51,23 +50,31 @@
   <div class="layout" id="layout">
     <section class="panel paper" aria-label="当前笔记">
       <article id="note" aria-label="笔记正文" tabindex="0"><p class="muted">正在同步得到大脑笔记…</p></article>
-      <footer id="note-controls" class="controls" aria-label="翻卡操作" hidden>
-        <button id="previous">‹ 上一张</button>
-        <span id="position" role="status"></span>
-        <button id="next" class="primary">下一张 ›</button>
-        <button id="quick-skip" class="text-button" type="button">跳过</button>
-        <a id="review-original" target="_blank" rel="noopener noreferrer" hidden>在得到大脑打开 ↗</a>
+      <footer id="note-controls" class="controls" aria-label="当前笔记操作" hidden>
+        <div class="review-pagination" role="group" aria-label="翻卡">
+          <button id="previous">‹ 上一张</button>
+          <span id="position" role="status"></span>
+          <button id="next" class="primary">下一张 ›</button>
+          <button id="quick-skip" class="text-button" type="button">跳过</button>
+        </div>
+        <div id="review-note-tools" role="group" aria-label="当前笔记工具">
+          <button id="review-insight-toggle" type="button" aria-controls="review-workspace" aria-expanded="false" hidden>洞察</button>
+          <button id="xiaobu-open" type="button" aria-haspopup="dialog" disabled>小步聊这条</button>
+        </div>
+        <div id="review-end-tools" role="group" aria-label="原笔记">
+          <a id="review-original" target="_blank" rel="noopener noreferrer" hidden>在得到大脑打开 ↗</a>
+        </div>
       </footer>
     </section>
-    <aside class="panel workspace-panel" aria-label="回顾工具">
+    <aside id="review-workspace" class="panel workspace-panel" aria-label="回顾工具" hidden>
       <div class="insight-title-row">
-        <div class="tool-switch" role="group" aria-label="切换回顾工具">
-          <button id="side-insight" aria-pressed="true" aria-controls="insight-panel">洞察</button>
-          <button id="side-organize" aria-pressed="false" aria-controls="organize-panel">整理</button>
+        <h2 id="insight-title">洞察</h2>
+        <div class="insight-title-actions">
+          <div id="insight-inline-tools" class="report-tools" hidden></div>
+          <button id="insight-history-open" class="text-button">历史洞察</button>
         </div>
-        <button id="insight-history-open" class="text-button">历史洞察</button>
       </div>
-    <section id="insight-panel" class="insight" aria-labelledby="side-insight">
+    <section id="insight-panel" class="insight" aria-labelledby="insight-title">
       <div class="insight-settings">
         <div class="insight-heading">
           <label for="perspective-select">视角</label>
@@ -85,11 +92,14 @@
       </div>
       <article id="insight-inline-report" class="insight-report" aria-label="洞察报告" hidden></article>
     </section>
-    <section id="organize-panel" class="organize-panel" aria-labelledby="side-organize" hidden>
+    <section id="organize-panel" class="organize-panel" aria-label="笔记与编辑" hidden>
       <p id="organize-status" class="muted" role="status"></p>
       <div id="organize-context" hidden>
         <time id="organize-date"></time>
-        <h2 id="organize-title"></h2>
+        <div class="organize-heading">
+          <h2 id="organize-title"></h2>
+          <button id="organize-edit" class="text-button" type="button" aria-controls="organize-form" disabled>编辑正文</button>
+        </div>
         <div class="organize-tag-heading">
           <h3>标签</h3>
           <button id="organize-tags" class="text-button" type="button" aria-controls="tag-edit-form" aria-expanded="false" disabled>修改标签</button>
@@ -119,7 +129,6 @@
         </div>
       </form>
       <div class="organize-actions" id="organize-actions">
-        <button id="organize-edit" disabled>编辑正文</button>
         <button id="organize-skip">跳过本张</button>
         <button id="organize-trash" class="danger-button" disabled>移入回收站</button>
       </div>
@@ -135,12 +144,21 @@
     </aside>
     <section class="browse-content">
       <div class="browse-head">
-        <div class="browse-context"><h2 id="browse-scope" hidden></h2>
+        <form id="search-form">
+          <input id="query" type="search" aria-label="搜索笔记" placeholder="搜索标题或正文">
+          <button type="submit">搜索</button>
+          <button type="button" id="mobile-directory-open" class="mobile-only" aria-expanded="false" aria-controls="browse-directory">标签</button>
+        </form>
+        <select id="browse-order" aria-label="创建时间排序">
+          <option value="newest">最新创建</option>
+          <option value="oldest">最早创建</option>
+        </select>
+        <div class="browse-context" id="browse-context" hidden>
+          <h2 id="browse-scope" hidden></h2>
+          <span id="browse-count" class="muted" role="status" hidden></span>
           <button id="browse-review" class="text-button" hidden>按此分类回顾</button>
         </div>
-        <form id="search-form"><label>搜索笔记<input id="query" type="search" placeholder="标题或正文关键词"></label><button>搜索</button><button type="button" id="mobile-directory-open" class="mobile-only" aria-expanded="false" aria-controls="browse-directory">标签</button></form>
       </div>
-      <p id="browse-count" class="muted" role="status"></p>
       <div id="browse-results" role="region" aria-label="笔记列表" tabindex="0">
         <div id="browse-list"></div>
         <button id="more" hidden>加载更多</button>
@@ -162,39 +180,44 @@
   <iframe id="xiaobu-frame" title="得到大脑官方网页版" referrerpolicy="no-referrer"
     sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"></iframe>
 </dialog>
-<dialog id="preview" aria-label="笔记预览">
+<dialog id="preview" class="note-preview" aria-label="笔记预览">
   <div class="dialog-controls preview-toolbar">
     <div id="preview-actions"></div>
-    <button id="close">关闭</button>
+    <button id="preview-insight" type="button" hidden>洞察</button>
+    <button id="close" type="button" autofocus>关闭</button>
   </div>
-  <article id="preview-note"></article>
+  <p id="preview-insight-status" class="muted" role="status" hidden></p>
+  <article id="preview-note" class="preview-note-content"></article>
+  <footer id="preview-pagination" aria-label="预览翻页" hidden>
+    <button id="preview-previous" type="button">‹ 上一张</button>
+    <span id="preview-position" role="status"></span>
+    <button id="preview-next" type="button">下一张 ›</button>
+  </footer>
 </dialog>
 <dialog id="tag-picker" aria-labelledby="picker-title">
   <div class="picker-content">
     <h2 id="picker-title"></h2>
-    <p id="picker-help" class="muted"></p>
+    <p id="picker-help" class="muted" hidden>选中原始标签，再指定一级和二级标签。输入新名称即可创建分类。</p>
     <div id="picker-modes" class="picker-toolbar">
-      <button id="picker-include" type="button">包含标签</button>
-      <button id="picker-exclude" type="button">排除标签</button>
-      <label><input id="picker-untagged" type="checkbox">只看无标签笔记</label>
-    </div>
-    <div id="picker-time" class="picker-time" hidden>
-      <label>时间范围
-        <select id="picker-time-range">
-          <option value="all">全部时间</option>
-          <option value="1">近 1 个月</option>
-          <option value="3">近 3 个月</option>
-          <option value="6">近 6 个月</option>
-          <option value="12">近 1 年</option>
-          <option value="custom">自定义日期</option>
-        </select>
-      </label>
-      <div id="picker-dates" class="picker-dates" hidden>
-        <label>开始日期 <input type="date" id="picker-start-date"></label>
-        <label>结束日期 <input type="date" id="picker-end-date"></label>
+      <div class="picker-mode-switch" role="group" aria-label="标签匹配">
+        <button id="picker-include" type="button">包含任一</button>
+        <button id="picker-exclude" type="button">排除</button>
       </div>
+      <select id="picker-time-range" aria-label="时间范围">
+        <option value="all">全部时间</option>
+        <option value="1">近 1 个月</option>
+        <option value="3">近 3 个月</option>
+        <option value="6">近 6 个月</option>
+        <option value="12">近 1 年</option>
+        <option value="custom">自定义日期</option>
+      </select>
+      <label><input id="picker-untagged" type="checkbox">仅无标签</label>
     </div>
-    <label class="stack"><span id="picker-query-label">查找原始标签</span><input id="picker-query" type="search" placeholder="输入标签名称"></label>
+    <div id="picker-dates" class="picker-dates" hidden>
+      <label>开始日期 <input type="date" id="picker-start-date"></label>
+      <label>结束日期 <input type="date" id="picker-end-date"></label>
+    </div>
+    <input id="picker-query" type="search" aria-label="查找原始标签" placeholder="查找原始标签">
     <div id="picker-selection" class="picker-selection"></div>
     <div id="picker-list" class="picker-list" aria-label="标签选择"></div>
     <button id="picker-more" hidden>显示更多标签</button>
@@ -215,16 +238,19 @@
 <dialog id="insight-dialog" aria-labelledby="insight-dialog-title">
   <div class="dialog-controls insight-dialog-controls">
     <button id="insight-history-back" class="text-button" hidden>返回历史洞察</button>
+    <div id="insight-dialog-tools" class="report-tools" hidden></div>
     <form method="dialog"><button>关闭</button></form>
   </div>
-  <h2 id="insight-dialog-title"></h2>
-  <p id="insight-dialog-message" class="muted" role="status"></p>
-  <pre id="insight-guide-text" hidden></pre>
-  <article id="insight-report" class="insight-report" hidden></article>
-  <section id="insight-history" aria-label="已保存的洞察" hidden>
-    <ul id="insight-history-list"></ul>
-    <button id="insight-history-more" hidden>加载更早的洞察</button>
-  </section>
+  <div id="insight-dialog-body">
+    <h2 id="insight-dialog-title"></h2>
+    <p id="insight-dialog-message" class="muted" role="status"></p>
+    <pre id="insight-guide-text" hidden></pre>
+    <article id="insight-report" class="insight-report" hidden></article>
+    <section id="insight-history" aria-label="已保存的洞察" hidden>
+      <ul id="insight-history-list"></ul>
+      <button id="insight-history-more" hidden>加载更早的洞察</button>
+    </section>
+  </div>
 </dialog>
 <dialog id="perspective-editor" aria-labelledby="perspective-editor-title">
   <h2 id="perspective-editor-title">自定义视角</h2>

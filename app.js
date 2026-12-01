@@ -24,8 +24,9 @@ let reviewCategory = savedReview?.category || null;
 let skippedCard;
 let undoTimer;
 let countLoaded = 0;
-let browseOffset = 0;
+let browseListing;
 let browseScope = { key: "all", names: [], filters: {} };
+const browseSort = byId("browse-order");
 let directory = [];
 const initialGroups = [
   JSON.stringify(["亲子与家庭"]),
@@ -49,10 +50,14 @@ const picker = byId("tag-picker");
 let currentStatus;
 let appliedFilters = {};
 let noteRequest = 0;
-let previewRequest = 0;
+let browsePreview;
+const mainPreview = { dialog: byId("preview"), panel: byId("preview-note"), actions: byId("preview-actions"), request: 0 };
+let nestedPreview;
 let viewRequest = 0;
 const organize = byId("organize-panel");
+const inlineReviewEditor = matchMedia("(min-width: 601px)");
 const desktopReview = matchMedia("(min-width: 801px)");
+let reviewInsightOpen = false;
 let currentDetail;
 let currentDetailError = "";
 let editingNote = false;
@@ -68,6 +73,7 @@ let generationKey = null;
 let pendingInsight = null;
 const modelConsent = byId("model-consent");
 const insightDialog = byId("insight-dialog");
+const insightDialogBody = byId("insight-dialog-body");
 let insightDialogRequest = 0;
 let historyNext = null;
 let historyScroll = 0;
@@ -132,11 +138,12 @@ function categoryFilters(scope) {
 
 function renderReviewScope() {
   const { timeRange, startDate, endDate } = settings;
+  const summary = byId("review-scope");
   const timeLabel = timeRange === "custom" ? startDate + " 至 " + endDate
     : timeRange !== "all" && Array.from(byId("picker-time-range").options).find(option => option.value === timeRange)?.text;
   byId("review-reset-scope").hidden = !reviewCategory;
   if (reviewCategory) {
-    byId("review-scope").textContent = ["本次分类", reviewCategory.names.join(" / "), timeLabel].filter(Boolean).join(" · ");
+    summary.textContent = summary.title = ["本次分类", reviewCategory.names.join(" / "), timeLabel].filter(Boolean).join(" · ");
     return;
   }
   const include = scopeLabels(settings.include, settings.includePaths);
@@ -147,15 +154,19 @@ function renderReviewScope() {
     if (include.length) parts.push((include.length === 1 ? "包含 " : "包含任一 ") + include.join("、"));
     if (exclude.length) parts.push("排除 " + exclude.join("、"));
   }
-  byId("review-scope").textContent = parts.join(" · ") || "全部笔记 · 未设置标签限制";
+  summary.textContent = summary.title = parts.join(" · ") || "全部笔记 · 未设置标签限制";
 }
 
 function showMessage(text = "") {
   const message = byId("message");
+  const undo = byId("undo-skip");
   const undoAvailable = Boolean(skippedCard && mode === "review");
+  const undoInFooter = undoAvailable && inlineReviewEditor.matches && Boolean(batch[index]);
   message.textContent = text;
-  byId("undo-skip").hidden = !undoAvailable;
-  byId("review-notice").hidden = !text && !undoAvailable;
+  const anchor = undoInFooter ? byId("quick-skip") : message;
+  if (anchor.nextElementSibling !== undo) anchor.after(undo);
+  undo.hidden = !undoAvailable;
+  byId("review-notice").hidden = !text && (!undoAvailable || undoInFooter);
 }
 
 function rememberReview() {
@@ -180,10 +191,7 @@ async function restoreReview() {
   index = current >= 0 ? current : Math.min(session.index || 0, Math.max(0, batch.length - 1));
   appliedFilters = matchAnyIncludedTag(session.scope || {});
   reviewComplete = Boolean(session.complete);
-  byId("apply").textContent = "换一批";
   renderCard();
-  if (reviewComplete) showMessage("本批回顾已完成。");
-  else if (batch.length) showMessage("继续回顾 · 第 " + (index + 1) + " / " + batch.length + " 张");
 }
 
 function clearSkipUndo() {
@@ -201,7 +209,7 @@ function originalLink(note) {
 }
 
 function renderXiaobuButton() {
-  byId("xiaobu-open").textContent = mode === "review" && batch[index]?.url ? "小步聊这条" : "小步对话";
+  byId("xiaobu-open").disabled = !batch[index]?.url;
 }
 
 function openXiaobu(note) {
@@ -285,8 +293,7 @@ function displayNote(container, note) {
   container.replaceChildren(noteMeta(note), create("h2", note.title), noteBody(note));
 }
 
-function renderPreviewActions(note) {
-  const actions = byId("preview-actions");
+function renderPreviewActions(actions, note) {
   actions.replaceChildren();
   if (!note?.url) return;
   const chat = create("button", "小步聊这条", "text-button");
@@ -295,31 +302,101 @@ function renderPreviewActions(note) {
   actions.append(originalLink(note), chat);
 }
 
+function referencePreview() {
+  if (nestedPreview) return nestedPreview;
+  const dialog = create("dialog", "", "note-preview");
+  dialog.setAttribute("aria-label", "参考笔记预览");
+  const toolbar = create("div", "", "preview-toolbar");
+  const actions = create("div", "", "preview-note-actions");
+  const close = create("button", "关闭");
+  close.autofocus = true;
+  close.addEventListener("click", () => dialog.close());
+  const panel = create("article", "", "preview-note-content");
+  toolbar.append(actions, close);
+  dialog.append(toolbar, panel);
+  document.body.append(dialog);
+  nestedPreview = { dialog, panel, actions, request: 0 };
+  return nestedPreview;
+}
+
 function showPreview(id, reference) {
-  const request = ++previewRequest;
-  const dialog = byId("preview");
-  const panel = byId("preview-note");
+  const view = reference && mainPreview.dialog.open ? referencePreview() : mainPreview;
+  if (reference && view === mainPreview) browsePreview = null;
+  const { dialog, panel, actions } = view;
+  const request = ++view.request;
+  const card = view === mainPreview && browsePreview?.listing.items[browsePreview.index];
   panel.replaceChildren(create("p", "正在读取笔记…"));
-  renderPreviewActions(null);
+  panel.scrollTop = 0;
+  renderPreviewActions(actions, reference || card);
+  if (view === mainPreview) renderBrowsePreviewControls();
   if (!dialog.open) dialog.showModal();
   api("note/" + encodeURIComponent(id))
     .then(note => {
-      if (!dialog.open || request !== previewRequest) return;
+      if (!dialog.open || request !== view.request) return;
       displayNote(panel, note);
-      renderPreviewActions(note);
+      renderPreviewActions(actions, note);
     })
     .catch(error => {
-      if (!dialog.open || request !== previewRequest) return;
+      if (!dialog.open || request !== view.request) return;
       panel.replaceChildren(create("p", error.message));
-      if (reference) {
-        panel.append(create("h2", reference.title), create("p", reference.quote));
-        renderPreviewActions(reference);
-      }
+      if (reference || card) panel.append(create("h2", (reference || card).title), create("p", reference?.quote || card?.preview));
     });
 }
 
-function insightKey() {
-  return JSON.stringify([batch[index]?.id, appliedFilters, activePerspective?.id, activePerspective?.name, activePerspective?.instruction]);
+function insightKey(note = batch[index], filters = appliedFilters) {
+  return JSON.stringify([note?.id, filters, activePerspective?.id, activePerspective?.name, activePerspective?.instruction]);
+}
+
+function previewInsightTarget() {
+  if (!browsePreview) return null;
+  const { query, ...filters } = browsePreview.listing.filters;
+  const note = browsePreview.listing.items[browsePreview.index];
+  return { note, filters, key: insightKey(note, filters) };
+}
+
+function renderBrowsePreviewControls() {
+  const session = browsePreview;
+  byId("preview-pagination").hidden = !session;
+  byId("preview-insight").hidden = !session;
+  if (!session) {
+    byId("preview-insight-status").hidden = true;
+    return;
+  }
+  const { listing, index: position, loading, error } = session;
+  byId("preview-previous").disabled = loading || position === 0;
+  byId("preview-next").disabled = loading || (position >= listing.items.length - 1 && listing.offset >= listing.total);
+  byId("preview-position").textContent = loading ? "正在加载…" : error || ((position + 1) + " / " + listing.total);
+  const { key } = previewInsightTarget();
+  const result = insights.get(key);
+  const action = byId("preview-insight");
+  action.textContent = key === generationKey ? "生成洞察中…" : "洞察";
+  action.disabled = !activePerspective || Boolean(generationKey && !result?.conclusion);
+  const status = byId("preview-insight-status");
+  status.textContent = result?.message || "";
+  status.hidden = !status.textContent;
+}
+
+async function moveBrowsePreview(direction) {
+  const session = browsePreview;
+  if (!session || session.loading) return;
+  const { listing } = session;
+  const position = session.index + direction;
+  if (position < 0) return;
+  if (position >= listing.items.length && listing.offset < listing.total) {
+    session.loading = true;
+    renderBrowsePreviewControls();
+    if (listing === browseListing) await loadView(true);
+    if (browsePreview !== session || !mainPreview.dialog.open) return;
+    session.loading = false;
+  }
+  if (!listing.items[position]) {
+    session.error = "下一张暂未加载";
+    renderBrowsePreviewControls();
+    return;
+  }
+  session.index = position;
+  session.error = "";
+  showPreview(listing.items[position].id);
 }
 
 function renderPerspectiveSelect() {
@@ -404,12 +481,13 @@ function openInsightReport(result, fromHistory = false) {
   byId("insight-guide-text").hidden = byId("insight-history").hidden = true;
   byId("insight-history-back").hidden = !fromHistory;
   byId("insight-dialog-title").textContent = "洞察报告";
-  byId("insight-dialog-message").textContent = [result.perspectiveName, formatInsightDate(result.created_at)]
+  byId("insight-dialog-message").textContent = [result.note_title, result.perspectiveName, formatInsightDate(result.created_at)]
     .filter(Boolean).join(" · ");
-  fillInsightReport(report, result);
+  fillInsightReport(report, byId("insight-dialog-tools"), result);
   report.hidden = false;
   if (!insightDialog.open) insightDialog.showModal();
-  insightDialog.scrollTop = 0;
+  insightDialogBody.scrollTop = 0;
+  if (fromHistory) byId("insight-history-back").focus({ preventScroll: true });
 }
 
 function insightReportText(result) {
@@ -454,16 +532,16 @@ async function copyInsightReport(button, status, result) {
   status.textContent = "已复制全文";
 }
 
-function fillInsightReport(report, result) {
+function fillInsightReport(report, tools, result) {
   const byNumber = new Map(result.references.map(reference => [reference.number, reference]));
-  const toolbar = create("div", "", "report-tools");
   const copy = create("button", "复制全文", "text-button");
   copy.type = "button";
   const status = create("span", "", "muted");
   status.setAttribute("role", "status");
   copy.addEventListener("click", () => copyInsightReport(copy, status, result));
-  toolbar.append(status, copy);
-  report.replaceChildren(toolbar, create("p", result.conclusion, "report-conclusion"));
+  tools.replaceChildren(status, copy);
+  tools.hidden = false;
+  report.replaceChildren(create("p", result.conclusion, "report-conclusion"));
   for (const { text, citations } of result.paragraphs || []) {
     const paragraph = create("p", text);
     for (const number of citations) {
@@ -523,15 +601,16 @@ async function loadInsightHistory(append = false) {
 
 function openInsightHistory(restore = false) {
   byId("insight-guide-text").hidden = byId("insight-report").hidden = byId("insight-history-back").hidden = true;
+  byId("insight-dialog-tools").hidden = true;
   byId("insight-history").hidden = false;
   byId("insight-dialog-title").textContent = "历史洞察";
   if (!insightDialog.open) insightDialog.showModal();
   if (restore) {
     byId("insight-dialog-message").textContent = "";
-    insightDialog.scrollTop = historyScroll;
+    insightDialogBody.scrollTop = historyScroll;
     historyTrigger?.focus({ preventScroll: true });
   } else {
-    insightDialog.scrollTop = 0;
+    insightDialogBody.scrollTop = 0;
     loadInsightHistory();
   }
 }
@@ -539,11 +618,12 @@ function openInsightHistory(restore = false) {
 async function openSavedInsight(id, button) {
   const request = ++insightDialogRequest;
   const message = byId("insight-dialog-message");
+  const listScroll = insightDialogBody.scrollTop;
   message.textContent = "正在打开报告…";
   try {
     const saved = await api("insight-history/" + id);
     if (!insightDialog.open || request !== insightDialogRequest) return;
-    historyScroll = insightDialog.scrollTop;
+    historyScroll = listScroll;
     historyTrigger = button;
     openInsightReport(saved, true);
   } catch (error) {
@@ -552,11 +632,14 @@ async function openSavedInsight(id, button) {
 }
 
 function renderInsight() {
+  renderBrowsePreviewControls();
   const content = byId("insight-body");
   const result = insights.get(insightKey());
   const button = byId("generate");
   const report = byId("insight-inline-report");
+  const tools = byId("insight-inline-tools");
   report.hidden = !result?.conclusion;
+  tools.hidden = report.hidden;
   byId("insight-panel").classList.toggle("has-report", !report.hidden);
   placeInsightReport();
   button.disabled = Boolean(generationKey) || !batch[index] || !activePerspective;
@@ -565,7 +648,7 @@ function renderInsight() {
   button.classList.toggle("text-button", Boolean(result?.conclusion));
   content.replaceChildren();
   if (result?.conclusion) {
-    fillInsightReport(report, result);
+    fillInsightReport(report, tools, result);
     if (result.historyId || result.historySaveFailed) {
       content.append(create("p", result.historySaveFailed
         ? "已生成，但暂时无法保存到本机历史。" : "已保存到历史洞察。", "muted insight-save-status"));
@@ -592,6 +675,11 @@ function placeInsightReport() {
 }
 
 function renderOrganizer(note, message = "") {
+  byId("organize-trash").disabled = !note;
+  if (inlineReviewEditor.matches) {
+    organize.hidden = !note;
+    byId("note").hidden = Boolean(note);
+  }
   if (organize.hidden) return;
   const card = batch[index];
   const body = byId("organize-note");
@@ -599,8 +687,7 @@ function renderOrganizer(note, message = "") {
   byId("organize-edit").disabled = !note?.revision || note.type !== "plain_text";
   byId("organize-tags").disabled = !note?.tag_revision;
   byId("organize-skip").disabled = !card;
-  byId("organize-trash").disabled = !note;
-  byId("organize-context").hidden = !note || editingNote;
+  byId("organize-context").hidden = !note;
   if (!note) {
     body.replaceChildren();
     if (!card) body.append(create("p", "本批没有待整理的笔记。"));
@@ -619,15 +706,62 @@ function renderOrganizer(note, message = "") {
 function setOrganizer(open) {
   organize.hidden = !open;
   byId("insight-panel").hidden = open;
-  byId("side-organize").setAttribute("aria-pressed", String(open));
-  byId("side-insight").setAttribute("aria-pressed", String(!open));
-  if (open) renderOrganizer(currentDetail, currentDetailError);
-  else if (editingTags) setTagEditor(false);
+  if (open && !editingNote && !editingTags && !changingNote) renderOrganizer(currentDetail, currentDetailError);
+  if (!open && editingTags) setTagEditor(false);
+}
+
+function renderInsightDisclosure() {
+  const toggle = byId("review-insight-toggle");
+  const inline = inlineReviewEditor.matches;
+  toggle.hidden = !inline;
+  toggle.textContent = reviewInsightOpen ? "收起洞察" : "洞察";
+  toggle.setAttribute("aria-expanded", String(reviewInsightOpen));
+  byId("review-workspace").hidden = inline && !reviewInsightOpen;
+  byId("layout").classList.toggle("insight-open", inline && reviewInsightOpen);
+}
+
+function placeReviewEditor() {
+  const active = document.activeElement;
+  const preview = byId("note");
+  const insight = byId("insight-panel");
+  const chat = byId("xiaobu-open");
+  const trash = byId("organize-trash");
+  const apply = byId("apply");
+  const tools = byId("review-note-tools");
+  const controls = byId("note-controls");
+  const restoreFocus = active === chat || active === apply || organize.contains(active);
+  if (inlineReviewEditor.matches) {
+    preview.after(organize);
+    byId("review-workspace").before(controls);
+    byId("review-end-tools").append(trash);
+    tools.append(chat);
+    tools.after(apply);
+    insight.hidden = false;
+    if (editingNote || editingTags || changingNote) {
+      organize.hidden = !currentDetail;
+      preview.hidden = Boolean(currentDetail);
+    } else renderOrganizer(currentDetail, currentDetailError);
+  } else {
+    preview.after(controls);
+    insight.after(organize);
+    byId("organize-actions").append(trash);
+    byId("mobile-review-tabs").append(chat);
+    byId("filters").append(apply);
+    preview.hidden = false;
+    if (currentDetail) displayNote(preview, currentDetail);
+    const pane = editingNote || editingTags || changingNote
+      ? "organize" : byId("layout").dataset.mobilePane || "note";
+    setMobileReviewPane(pane);
+    setOrganizer(pane === "organize");
+  }
+  renderInsightDisclosure();
+  showMessage(byId("message").textContent);
+  if (restoreFocus) active.focus({ preventScroll: true });
 }
 
 function setMobileReviewPane(pane) {
   byId("layout").dataset.mobilePane = pane;
-  for (const button of byId("mobile-review-tabs").querySelectorAll("button")) {
+  for (const button of byId("mobile-review-tabs").querySelectorAll("[data-review-pane]")) {
     button.setAttribute("aria-pressed", String(button.dataset.reviewPane === pane));
   }
 }
@@ -640,8 +774,8 @@ function setMobileDirectory(open) {
 
 function changeEditMode(active) {
   editingNote = active;
+  organize.classList.toggle("body-editing", active);
   byId("organize-form").hidden = !active;
-  byId("organize-context").hidden = active;
   byId("organize-note").hidden = byId("organize-actions").hidden = active;
 }
 
@@ -737,7 +871,7 @@ async function saveTagDraft(payload) {
     const { note, warning } = await api("note/tags", payload);
     currentDetail = note;
     batch[index] = { ...batch[index], tags: note.tags };
-    displayNote(byId("note"), note);
+    if (!inlineReviewEditor.matches) displayNote(byId("note"), note);
     if (warning) {
       tagDraft.add = new Set(payload.add.filter(name => !note.tags.includes(name)));
       tagDraft.remove = new Set(payload.remove.filter(id => note.tag_details.some(tag => tag.id === id)));
@@ -775,11 +909,13 @@ function skipCurrentCard() {
   if (!batch[index] || !canLeaveNote()) return;
   clearTimeout(undoTimer);
   skippedCard = { card: batch[index], index, complete: reviewComplete };
-  removeCurrentCard("已跳过本张。");
+  removeCurrentCard();
   undoTimer = setTimeout(clearSkipUndo, 12000);
 }
 
 function renderReviewControls() {
+  byId("apply").hidden = reviewComplete || !batch[index];
+  if (!batch[index]) return;
   byId("previous").disabled = index === 0;
   const last = index === batch.length - 1;
   byId("next").textContent = last ? (reviewComplete ? "换一批" : "完成本批") : "下一张 ›";
@@ -804,6 +940,7 @@ async function renderCard() {
   renderXiaobuButton();
   renderInsight();
   renderOrganizer();
+  renderReviewControls();
   if (!card) {
     const empty = create("div", "", "review-empty");
     empty.append(
@@ -816,13 +953,12 @@ async function renderCard() {
     panel.replaceChildren(empty);
     return;
   }
-  renderReviewControls();
   panel.replaceChildren(noteMeta(card), create("h2", card.title), create("p", card.preview, "muted"));
   try {
     const note = await api("note/" + encodeURIComponent(card.id));
     if (token !== noteRequest) return;
     currentDetail = note;
-    displayNote(panel, note);
+    if (!inlineReviewEditor.matches) displayNote(panel, note);
     renderOrganizer(note);
     recentlySeen[card.id] = Date.now();
     recentlySeen = Object.fromEntries(Object.entries(recentlySeen).sort((a, b) => b[1] - a[1]).slice(0, 1500));
@@ -923,7 +1059,10 @@ function renderTagTree(tree, search, options) {
 function tagRow(label, count, level, selectable) {
   const tag = selectable === null ? "span" : selectable ? "label" : "button";
   const element = create(tag, "", "directory-row level-" + level);
-  element.append(create("span", label), create("span", count == null ? "…" : count.toLocaleString(), "tree-count"));
+  element.append(create("span", label));
+  if (count !== undefined) {
+    element.append(create("span", count === null ? "…" : count.toLocaleString(), "tree-count"));
+  }
   if (level === 3) element.dataset.tag = label;
   return element;
 }
@@ -983,8 +1122,8 @@ function renderDirectory() {
     row: (label, count, names) => scopeRow(label, count, names, JSON.stringify(names),
       names.length === 3 ? { include: [label] } : {}),
     roots: [
-      scopeRow("全部笔记", currentStatus?.count, [], "all"),
-      scopeRow("无标签笔记", currentStatus?.untagged, ["无标签笔记"], "untagged", { untagged: true }),
+      scopeRow("全部笔记", undefined, [], "all"),
+      scopeRow("无标签笔记", currentStatus?.untagged ?? null, ["无标签笔记"], "untagged", { untagged: true }),
     ],
   });
   byId("directory-stats").textContent = currentStatus
@@ -1045,7 +1184,7 @@ async function refreshDirectory() {
   }
 }
 
-function renderPicker() {
+function renderPicker(updateSelection = true) {
   const list = byId("picker-list");
   byId("picker-include").setAttribute("aria-pressed", String(pickerMode === "include"));
   byId("picker-exclude").setAttribute("aria-pressed", String(pickerMode === "exclude"));
@@ -1053,7 +1192,7 @@ function renderPicker() {
     list.classList.add("picker-tree");
     byId("picker-more").hidden = true;
     renderReviewTree();
-    renderPickerSelection();
+    if (updateSelection) renderPickerSelection();
     return;
   }
   list.classList.remove("picker-tree");
@@ -1081,7 +1220,7 @@ function renderPicker() {
   byId("picker-more").hidden = pickerLimit >= options.length;
   byId("picker-include").setAttribute("aria-pressed", String(pickerMode === "include"));
   byId("picker-exclude").setAttribute("aria-pressed", String(pickerMode === "exclude"));
-  renderPickerSelection();
+  if (updateSelection) renderPickerSelection();
 }
 
 function renderPickerSelection() {
@@ -1179,19 +1318,19 @@ function openPicker(purpose) {
     untagged: Boolean(settings.untagged),
     timeRange: settings.timeRange || "all", startDate: settings.startDate || "", endDate: settings.endDate || "",
   };
-  byId("picker-title").textContent = manage ? "整理标签分类" : "选择回顾标签";
-  byId("picker-help").textContent = manage
-    ? "选中原始标签，再指定一级和二级标签。输入新名称即可创建分类。"
-    : "命中任一所选标签即可，笔记也可以带有其他标签。选中分类时，匹配该分类下任一原始标签。";
-  byId("picker-query-label").textContent = manage ? "查找原始标签" : "查找分类或原始标签";
-  byId("picker-query").placeholder = manage ? "输入标签名称" : "输入分类或标签名称";
+  byId("picker-title").textContent = manage ? "整理标签分类" : "回顾筛选";
+  byId("picker-help").hidden = !manage;
+  const query = byId("picker-query");
+  const queryLabel = manage ? "查找原始标签" : "查找标签或分类";
+  query.setAttribute("aria-label", queryLabel);
+  query.placeholder = queryLabel;
+  query.value = "";
   byId("picker-modes").hidden = manage;
-  byId("picker-time").hidden = manage;
-  if (!manage) renderPickerDates();
+  if (manage) byId("picker-dates").hidden = true;
+  else renderPickerDates();
   byId("picker-match").hidden = manage;
   byId("picker-clear").hidden = true;
   byId("taxonomy-target").hidden = !manage;
-  byId("picker-query").value = "";
   byId("picker-untagged").checked = Boolean(draft.untagged);
   byId("picker-apply").textContent = manage ? "移动到此分类" : "应用并开始回顾";
   byId("picker-apply").disabled = false;
@@ -1199,14 +1338,16 @@ function openPicker(purpose) {
   targetOptions();
   renderPicker();
   picker.showModal();
-  if (!window.matchMedia("(max-width: 600px)").matches) byId("picker-query").focus();
+  if (inlineReviewEditor.matches) query.focus();
 }
 
 async function loadView(append = false) {
   if (!canLeaveNote()) return;
+  const listingPage = append ? browseListing : null;
+  if (append && !listingPage) return;
   const token = ++viewRequest;
   const scope = mode === "review" ? (reviewCategory ? { ...categoryFilters(reviewCategory), ...reviewDateFilters(settings) } : reviewFilters())
-    : { ...categoryFilters(browseScope), query: byId("query").value };
+    : listingPage?.filters || { ...categoryFilters(browseScope), query: byId("query").value };
   showMessage();
   try {
     if (mode === "review") {
@@ -1223,26 +1364,45 @@ async function loadView(append = false) {
       index = 0;
       reviewComplete = false;
       setMobileReviewPane("note");
-      byId("apply").textContent = "换一批";
       renderCard();
     } else {
-      byId("browse-scope").textContent = browseScope.names.join(" / ");
-      byId("browse-scope").hidden = !browseScope.names.length;
-      byId("browse-review").hidden = !browseScope.names.length;
-      const offset = append ? browseOffset : 0;
-      const result = await api("browse", { filters: scope, offset });
+      const offset = listingPage?.offset || 0;
+      const order = listingPage?.order || browseSort.value;
+      const result = await api("browse", { filters: scope, offset, order });
       if (token !== viewRequest) return;
-      byId("browse-count").textContent = result.total.toLocaleString() + " 条笔记";
+      const currentListing = listingPage || { filters: scope, order, items: [] };
+      currentListing.total = result.total;
+      currentListing.offset = offset + result.items.length;
+      browseListing = currentListing;
+      const hasCategory = Boolean(browseScope.names.length);
+      const hasSearch = Boolean(scope.query.trim());
+      const matchCount = byId("browse-count");
+      byId("browse-scope").textContent = browseScope.names.join(" / ");
+      byId("browse-scope").hidden = byId("browse-review").hidden = !hasCategory;
+      byId("browse-context").hidden = !hasCategory && !hasSearch;
+      matchCount.hidden = !hasSearch;
+      matchCount.textContent = hasSearch ? "匹配 " + result.total.toLocaleString() + " 条" : "";
       const listing = byId("browse-list");
       if (!append) {
         listing.replaceChildren();
         byId("browse-results").scrollTop = 0;
       }
-      if (!result.total) listing.append(create("p", "没有匹配的笔记。", "muted"));
+      if (!result.total && !append) listing.append(create("p", "没有匹配的笔记。", "muted"));
+      const initialLength = currentListing.items.length;
+      const ids = new Set(currentListing.items.map(note => note.id));
       for (const note of result.items) {
+        if (ids.has(note.id)) continue;
+        ids.add(note.id);
+        const position = currentListing.items.push(note) - 1;
         const card = create("article", "", "browse-card");
         const title = create("button", note.title, "browse-note");
-        title.addEventListener("click", () => showPreview(note.id));
+        card.addEventListener("click", event => {
+          const selection = document.getSelection();
+          if (event.target !== title && selection && !selection.isCollapsed && card.contains(selection.anchorNode)) return;
+          title.focus({ preventScroll: true });
+          browsePreview = { listing: currentListing, index: position };
+          showPreview(note.id);
+        });
         const meta = noteMeta(note);
         if (note.tags.length > 2) {
           const moreTags = create("span", "+" + (note.tags.length - 2), "browse-tag-count muted");
@@ -1253,9 +1413,8 @@ async function loadView(append = false) {
           create("p", browseSummary(note), "browse-summary"));
         listing.append(card);
       }
-      browseOffset = offset + result.items.length;
-      byId("more").hidden = browseOffset >= result.total;
-      if (append && result.items.length) return listing.children[offset]?.querySelector(".browse-note");
+      byId("more").hidden = currentListing.offset >= currentListing.total || !result.items.length;
+      if (append && currentListing.items.length > initialLength) return listing.children[initialLength]?.querySelector(".browse-note");
     }
   } catch (error) {
     if (token === viewRequest) showMessage(error.message);
@@ -1271,7 +1430,6 @@ function switchMode(value, load = true) {
   document.body.classList.toggle("review-mode", review);
   document.body.classList.toggle("browse-mode", !review);
   byId("heading").textContent = review ? "回顾" : "全部笔记";
-  byId("apply").textContent = review ? batch.length ? "换一批" : "开始回顾" : "筛选笔记";
   for (const [tab, active] of [["review-tab", review], ["browse-tab", !review]]) {
     if (active) byId(tab).setAttribute("aria-current", "page");
     else byId(tab).removeAttribute("aria-current");
@@ -1326,11 +1484,23 @@ async function readStatus(refreshTags = false) {
 }
 
 byId("count").value = settings.count + " 张";
-byId("count").addEventListener("change", () => loadView());
+byId("count").addEventListener("change", event => {
+  if (canLeaveNote()) loadView();
+  else event.target.value = settings.count + " 张";
+});
 byId("filters").addEventListener("submit", event => { event.preventDefault(); loadView(); });
 byId("search-form").addEventListener("submit", event => { event.preventDefault(); loadView(); });
+browseSort.value = store.read("browse-order", "newest") === "oldest" ? "oldest" : "newest";
+browseSort.addEventListener("change", () => {
+  store.write("browse-order", browseSort.value);
+  loadView();
+});
 byId("tree-query").addEventListener("input", renderDirectory);
-byId("choose-review-tags").addEventListener("click", () => openPicker("review"));
+byId("review-insight-toggle").addEventListener("click", () => {
+  reviewInsightOpen = !reviewInsightOpen;
+  renderInsightDisclosure();
+});
+byId("choose-review-tags").addEventListener("click", () => { if (canLeaveNote()) openPicker("review"); });
 byId("manage-tags").addEventListener("click", () => openPicker("manage"));
 byId("mobile-directory-open").addEventListener("click", () => setMobileDirectory(true));
 byId("mobile-directory-close").addEventListener("click", () => {
@@ -1344,10 +1514,10 @@ byId("mobile-review-tabs").addEventListener("click", event => {
   setMobileReviewPane(pane);
 });
 byId("picker-cancel").addEventListener("click", () => picker.close());
-byId("picker-query").addEventListener("input", () => { pickerLimit = 90; renderPicker(); });
-byId("picker-more").addEventListener("click", () => { pickerLimit += 90; renderPicker(); });
-byId("picker-include").addEventListener("click", () => { pickerMode = "include"; renderPicker(); });
-byId("picker-exclude").addEventListener("click", () => { pickerMode = "exclude"; renderPicker(); });
+byId("picker-query").addEventListener("input", () => { pickerLimit = 90; renderPicker(false); });
+byId("picker-more").addEventListener("click", () => { pickerLimit += 90; renderPicker(false); });
+byId("picker-include").addEventListener("click", () => { pickerMode = "include"; renderPicker(false); });
+byId("picker-exclude").addEventListener("click", () => { pickerMode = "exclude"; renderPicker(false); });
 for (const [id, field] of [["picker-time-range", "timeRange"], ["picker-start-date", "startDate"], ["picker-end-date", "endDate"]]) {
   byId(id).addEventListener("change", event => {
     draft[field] = event.target.value;
@@ -1373,6 +1543,7 @@ byId("taxonomy-target").addEventListener("submit", event => {
 });
 byId("picker-apply").addEventListener("click", async () => {
   if (pickerPurpose === "review") {
+    if (!canLeaveNote()) return;
     settings = {
       ...settings, include: [...draft.include], exclude: [...draft.exclude],
       includePaths: [...draft.includePaths], excludePaths: [...draft.excludePaths], untagged: draft.untagged,
@@ -1432,8 +1603,24 @@ byId("more").addEventListener("click", async event => {
     button.textContent = "加载更多";
   }
 });
-byId("close").addEventListener("click", () => byId("preview").close());
-byId("xiaobu-open").addEventListener("click", () => openXiaobu(mode === "review" ? currentDetail || batch[index] : null));
+byId("close").addEventListener("click", () => mainPreview.dialog.close());
+mainPreview.dialog.addEventListener("close", () => {
+  if (!mainPreview.dialog.open) browsePreview = null;
+});
+byId("preview-previous").addEventListener("click", () => moveBrowsePreview(-1));
+byId("preview-next").addEventListener("click", () => moveBrowsePreview(1));
+mainPreview.dialog.addEventListener("keydown", event => {
+  if (!browsePreview || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !document.getSelection()?.isCollapsed) return;
+  const target = event.key === "ArrowLeft" ? "preview-previous" : event.key === "ArrowRight" ? "preview-next" : null;
+  if (target && !byId(target).disabled) {
+    event.preventDefault();
+    byId(target).click();
+  }
+});
+byId("xiaobu-open").addEventListener("click", () => {
+  const card = batch[index];
+  if (mode === "review" && card?.url) openXiaobu(currentDetail?.url ? currentDetail : card);
+});
 byId("xiaobu-general").addEventListener("click", () => openXiaobu());
 byId("sync").addEventListener("click", async () => {
   byId("sync").disabled = true;
@@ -1454,11 +1641,8 @@ byId("next").addEventListener("click", () => {
     reviewComplete = true;
     rememberReview();
     renderReviewControls();
-    showMessage("本批回顾已完成。");
   }
 });
-byId("side-insight").addEventListener("click", () => { if (canLeaveNote()) setOrganizer(false); });
-byId("side-organize").addEventListener("click", () => { if (organize.hidden) setOrganizer(true); });
 byId("organize-skip").addEventListener("click", skipCurrentCard);
 byId("quick-skip").addEventListener("click", skipCurrentCard);
 byId("undo-skip").addEventListener("click", () => {
@@ -1469,7 +1653,7 @@ byId("undo-skip").addEventListener("click", () => {
   reviewComplete = complete;
   clearSkipUndo();
   renderCard();
-  showMessage("已撤销跳过。");
+  byId("quick-skip").focus({ preventScroll: true });
 });
 byId("organize-edit").addEventListener("click", () => {
   if (currentDetail?.type !== "plain_text" || !currentDetail.revision || !canLeaveNote()) return;
@@ -1563,7 +1747,7 @@ byId("organize-form").addEventListener("submit", async event => {
     currentDetail = note;
     batch[index] = { ...batch[index], preview: note.body.slice(0, 180) };
     changeEditMode(false);
-    displayNote(byId("note"), note);
+    if (!inlineReviewEditor.matches) displayNote(byId("note"), note);
     renderOrganizer(note, "已保存到得到大脑。");
     byId("organize-edit").focus();
   } catch (error) {
@@ -1606,10 +1790,12 @@ async function openInsightGuide() {
   const guide = byId("insight-guide-text");
   const message = byId("insight-dialog-message");
   byId("insight-report").hidden = byId("insight-history").hidden = byId("insight-history-back").hidden = guide.hidden = true;
+  byId("insight-dialog-tools").hidden = true;
   guide.textContent = "";
   byId("insight-dialog-title").textContent = "洞察提示词";
   message.textContent = "正在读取提示词…";
   insightDialog.showModal();
+  insightDialogBody.scrollTop = 0;
   try {
     const result = await api("insight-guide", { perspective: activePerspective });
     if (!insightDialog.open || request !== insightDialogRequest) return;
@@ -1627,6 +1813,7 @@ byId("insight-history-more").addEventListener("click", () => loadInsightHistory(
 desktopReview.addEventListener("change", () => {
   placeInsightReport();
 });
+inlineReviewEditor.addEventListener("change", placeReviewEditor);
 perspectiveSelect.addEventListener("change", () => {
   activePerspective = [...systemPerspectives, ...perspectiveSettings.custom].find(view => view.id === perspectiveSelect.value);
   renderPerspectiveSelect();
@@ -1661,20 +1848,28 @@ byId("perspective-form").addEventListener("submit", event => {
   storePerspectives();
   perspectiveEditor.close();
 });
-byId("generate").addEventListener("click", () => {
-  if (batch[index] && activePerspective && !generationKey) {
-    pendingInsight = { id: batch[index].id, noteTitle: currentDetail?.title || batch[index].title,
-      filters: appliedFilters, perspective: activePerspective, key: insightKey() };
-    byId("model-perspective").textContent = "当前视角 · " + activePerspective.name;
-    modelConsent.returnValue = "cancel";
-    modelConsent.showModal();
-  }
+function requestInsight(note, filters, fromPreview = false) {
+  if (!note || !activePerspective || generationKey) return;
+  pendingInsight = { id: note.id, noteTitle: note.title, filters, perspective: activePerspective,
+    key: insightKey(note, filters), fromPreview };
+  byId("model-perspective").textContent = note.title + " · " + activePerspective.name;
+  modelConsent.returnValue = "cancel";
+  modelConsent.showModal();
+}
+
+byId("generate").addEventListener("click", () => requestInsight(currentDetail || batch[index], appliedFilters));
+byId("preview-insight").addEventListener("click", () => {
+  const target = previewInsightTarget();
+  if (!target) return;
+  const existing = insights.get(target.key);
+  if (existing?.conclusion) openInsightReport(existing);
+  else requestInsight(target.note, target.filters, true);
 });
 modelConsent.addEventListener("close", async () => {
   const request = pendingInsight;
   pendingInsight = null;
   if (modelConsent.returnValue !== "send" || !request || generationKey) return;
-  const { key, noteTitle, ...payload } = request;
+  const { key, noteTitle, fromPreview, ...payload } = request;
   generationKey = key;
   insights.delete(key);
   renderInsight();
@@ -1687,8 +1882,14 @@ modelConsent.addEventListener("close", async () => {
   } finally {
     generationKey = null;
     renderInsight();
+    const report = insights.get(key);
+    if (fromPreview && report?.conclusion && mainPreview.dialog.open
+        && document.querySelectorAll("dialog[open]").length === 1 && previewInsightTarget()?.key === key) {
+      openInsightReport(report);
+    }
   }
 });
+placeReviewEditor();
 renderInsight();
 renderReviewScope();
 loadPerspectives();
